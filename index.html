@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Journal de Trading</title>
+    <!-- Chart.js pour les graphiques -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', system-ui, sans-serif; background: #f8f9fa; padding: 1rem; }
+        .container { max-width: 800px; margin: 0 auto; }
+        h1 { text-align: center; color: #2c3e50; margin-bottom: 1rem; }
+
+        .card { background: white; border-radius: 12px; padding: 1.5rem; margin-bottom: 1.5rem; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+        .card h2 { margin-bottom: 1rem; color: #34495e; }
+
+        form { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; }
+        form label { font-weight: bold; color: #555; }
+        form input, form select { padding: 0.6rem; border: 1px solid #ddd; border-radius: 6px; font-size: 1rem; }
+        form button { grid-column: span 2; padding: 0.7rem; background: #27ae60; color: white; border: none; border-radius: 6px; font-size: 1rem; cursor: pointer; }
+
+        table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+        th, td { padding: 0.7rem; text-align: left; border-bottom: 1px solid #eee; }
+        th { background: #34495e; color: white; }
+        .win { color: green; font-weight: bold; }
+        .loss { color: red; font-weight: bold; }
+        .btn-delete { background: #e74c3c; color: white; border: none; padding: 0.3rem 0.6rem; border-radius: 4px; cursor: pointer; }
+
+        .stats { display: flex; gap: 1rem; flex-wrap: wrap; }
+        .stat-box { background: #ecf0f1; padding: 1rem; border-radius: 8px; flex: 1; min-width: 120px; text-align: center; }
+        .stat-box span { font-size: 1.5rem; font-weight: bold; display: block; }
+
+        #pnlChart { max-height: 300px; }
+        .footer { text-align: center; margin-top: 1rem; color: #777; font-size: 0.9rem; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>📊 Journal de Trading</h1>
+
+    <!-- Formulaire d'ajout -->
+    <div class="card">
+        <h2>Ajouter un trade</h2>
+        <form id="tradeForm">
+            <label>Date : <input type="date" id="date" required></label>
+            <label>Paire/Actif : <input type="text" id="symbol" placeholder="EUR/USD" required></label>
+            <label>Direction : 
+                <select id="direction">
+                    <option value="Long">Long (Achat)</option>
+                    <option value="Short">Short (Vente)</option>
+                </select>
+            </label>
+            <label>Résultat (€) : <input type="number" id="pnl" step="0.01" placeholder="+50 ou -20" required></label>
+            <label>Volume / Lot : <input type="text" id="volume" placeholder="0.1 lot"></label>
+            <label>Commentaire : <input type="text" id="comment" placeholder="Setup, erreur..."></label>
+            <button type="submit">✅ Ajouter</button>
+        </form>
+    </div>
+
+    <!-- Liste des trades -->
+    <div class="card">
+        <h2>📋 Historique des trades</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Date</th>
+                    <th>Paire</th>
+                    <th>Direction</th>
+                    <th>Résultat</th>
+                    <th>Volume</th>
+                    <th>Commentaire</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody id="tradeTableBody"></tbody>
+        </table>
+    </div>
+
+    <!-- Statistiques -->
+    <div class="card">
+        <h2>📈 Statistiques</h2>
+        <div class="stats" id="statsContainer"></div>
+    </div>
+
+    <!-- Graphique P&L cumulé -->
+    <div class="card">
+        <h2>📉 Courbe de P&L</h2>
+        <canvas id="pnlChart"></canvas>
+    </div>
+
+    <!-- Boutons import/export -->
+    <div class="card">
+        <button id="exportBtn">📤 Exporter les trades (JSON)</button>
+        <input type="file" id="importFile" accept=".json" style="display:none;">
+        <button id="importBtn">📥 Importer des trades</button>
+    </div>
+
+    <div class="footer">Données stockées localement dans votre navigateur</div>
+</div>
+
+<script>
+    // ===================== GESTION DES TRADES =====================
+    const STORAGE_KEY = 'journal_trades';
+    let trades = JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
+    let pnlChart = null;
+
+    function saveTrades() {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(trades));
+    }
+
+    function addTrade(trade) {
+        trades.push(trade);
+        saveTrades();
+        renderAll();
+    }
+
+    function deleteTrade(index) {
+        trades.splice(index, 1);
+        saveTrades();
+        renderAll();
+    }
+
+    // ===================== AFFICHAGE =====================
+    function renderTable() {
+        const tbody = document.getElementById('tradeTableBody');
+        tbody.innerHTML = trades.map((t, i) => `
+            <tr>
+                <td>${t.date}</td>
+                <td>${t.symbol}</td>
+                <td>${t.direction}</td>
+                <td class="${t.pnl >= 0 ? 'win' : 'loss'}">${t.pnl >= 0 ? '+' : ''}${t.pnl}€</td>
+                <td>${t.volume || '-'}</td>
+                <td>${t.comment || '-'}</td>
+                <td><button class="btn-delete" onclick="deleteTrade(${i})">🗑</button></td>
+            </tr>
+        `).join('');
+    }
+
+    function renderStats() {
+        const total = trades.length;
+        if (total === 0) {
+            document.getElementById('statsContainer').innerHTML = '<p>Aucun trade pour le moment.</p>';
+            return;
+        }
+        const wins = trades.filter(t => t.pnl > 0).length;
+        const losses = trades.filter(t => t.pnl < 0).length;
+        const winrate = ((wins / total) * 100).toFixed(1);
+        const totalPnl = trades.reduce((sum, t) => sum + t.pnl, 0);
+        const avgWin = wins > 0 ? (trades.filter(t => t.pnl > 0).reduce((s, t) => s + t.pnl, 0) / wins).toFixed(2) : 0;
+        const avgLoss = losses > 0 ? (trades.filter(t => t.pnl < 0).reduce((s, t) => s + t.pnl, 0) / losses).toFixed(2) : 0;
+        const profitFactor = avgLoss != 0 ? (Math.abs(avgWin / avgLoss)).toFixed(2) : '∞';
+
+        document.getElementById('statsContainer').innerHTML = `
+            <div class="stat-box">Total trades<span>${total}</span></div>
+            <div class="stat-box">Winrate<span>${winrate}%</span></div>
+            <div class="stat-box">P&L total<span>${totalPnl.toFixed(2)}€</span></div>
+            <div class="stat-box">Gain moyen<span>+${avgWin}€</span></div>
+            <div class="stat-box">Perte moyenne<span>${avgLoss}€</span></div>
+            <div class="stat-box">Profit factor<span>${profitFactor}</span></div>
+        `;
+    }
+
+    function renderChart() {
+        const ctx = document.getElementById('pnlChart').getContext('2d');
+        if (pnlChart) pnlChart.destroy();
+
+        // Calcul de la courbe cumulée
+        let cumulative = 0;
+        const cumData = trades.map(t => cumulative += t.pnl);
+
+        pnlChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: trades.map((_, i) => i + 1),
+                datasets: [{
+                    label: 'P&L cumulé (€)',
+                    data: cumData,
+                    borderColor: '#2980b9',
+                    backgroundColor: 'rgba(41,128,185,0.1)',
+                    fill: true,
+                    tension: 0.2
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                scales: {
+                    y: { beginAtZero: false }
+                }
+            }
+        });
+    }
+
+    function renderAll() {
+        renderTable();
+        renderStats();
+        if (trades.length > 0) renderChart();
+    }
+
+    // ===================== GESTION FORMULAIRE =====================
+    document.getElementById('tradeForm').addEventListener('submit', function(e) {
+        e.preventDefault();
+        const trade = {
+            date: document.getElementById('date').value,
+            symbol: document.getElementById('symbol').value,
+            direction: document.getElementById('direction').value,
+            pnl: parseFloat(document.getElementById('pnl').value),
+            volume: document.getElementById('volume').value || '',
+            comment: document.getElementById('comment').value || ''
+        };
+        addTrade(trade);
+        this.reset();
+        document.getElementById('date').valueAsDate = new Date(); // remet la date du jour
+    });
+
+    // Date par défaut aujourd'hui
+    document.getElementById('date').valueAsDate = new Date();
+
+    // ===================== EXPORT / IMPORT =====================
+    document.getElementById('exportBtn').addEventListener('click', () => {
+        const dataStr = JSON.stringify(trades, null, 2);
+        const blob = new Blob([dataStr], {type: 'application/json'});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'journal_trades.json';
+        a.click();
+    });
+
+    document.getElementById('importBtn').addEventListener('click', () => {
+        document.getElementById('importFile').click();
+    });
+
+    document.getElementById('importFile').addEventListener('change', function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function(event) {
+            try {
+                const imported = JSON.parse(event.target.result);
+                if (Array.isArray(imported)) {
+                    trades = imported;
+                    saveTrades();
+                    renderAll();
+                    alert('Import réussi !');
+                } else {
+                    alert('Fichier invalide.');
+                }
+            } catch (ex) {
+                alert('Erreur de lecture du fichier JSON.');
+            }
+        };
+        reader.readAsText(file);
+    });
+
+    // ===================== RENDU INITIAL =====================
+    renderAll();
+</script>
+</body>
+</html>
